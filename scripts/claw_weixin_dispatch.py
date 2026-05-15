@@ -130,13 +130,24 @@ def _http_post_json(base_url: str, path: str, token: Optional[str], payload: Dic
     body_text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     headers = _headers(token, body_text)
     url = _build_url(base_url, path)
-    resp = requests.post(url, headers=headers, data=body_text.encode("utf-8"), timeout=timeout)
-    raw_text = resp.text
     try:
-        data = resp.json()
-    except Exception:
-        data = {"raw": raw_text}
-    return {"url": url, "status_code": resp.status_code, "response": data}
+        resp = requests.post(url, headers=headers, data=body_text.encode("utf-8"), timeout=timeout)
+        raw_text = resp.text
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"raw": raw_text}
+        return {"url": url, "status_code": resp.status_code, "response": data}
+    except requests.RequestException as exc:
+        return {
+            "url": url,
+            "status_code": 0,
+            "response": {
+                "error": "request_exception",
+                "exception_type": exc.__class__.__name__,
+                "message": str(exc),
+            },
+        }
 
 
 def _http_get_json(base_url: str, path_with_query: str, timeout: int) -> Dict[str, Any]:
@@ -145,13 +156,24 @@ def _http_get_json(base_url: str, path_with_query: str, timeout: int) -> Dict[st
         "iLink-App-Id": _env("CLAWBOT_WEIXIN_APP_ID", "bot"),
         "iLink-App-ClientVersion": _env("CLAWBOT_WEIXIN_APP_CLIENT_VERSION", str((2 << 16) | (2 << 8) | 0)),
     }
-    resp = requests.get(url, headers=headers, timeout=timeout)
-    raw_text = resp.text
     try:
-        data = resp.json()
-    except Exception:
-        data = {"raw": raw_text}
-    return {"url": url, "status_code": resp.status_code, "response": data}
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        raw_text = resp.text
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"raw": raw_text}
+        return {"url": url, "status_code": resp.status_code, "response": data}
+    except requests.RequestException as exc:
+        return {
+            "url": url,
+            "status_code": 0,
+            "response": {
+                "error": "request_exception",
+                "exception_type": exc.__class__.__name__,
+                "message": str(exc),
+            },
+        }
 
 
 def _account_file(account_id: str) -> Path:
@@ -323,11 +345,24 @@ def cmd_login(args: argparse.Namespace) -> int:
 
     deadline = time.time() + timeout_seconds
     current_base_url = base_url
+    transient_errors = 0
 
     while time.time() < deadline:
         status_query = f"{qr_status_path}?qrcode={quote(qrcode, safe='')}"
         st = _http_get_json(current_base_url, status_query, timeout=timeout)
         sdata = st.get("response", {})
+        if st.get("status_code", 0) == 0:
+            transient_errors += 1
+            if transient_errors == 1 or transient_errors % 10 == 0:
+                print(json.dumps({
+                    "ok": False,
+                    "stage": "polling",
+                    "transient_error_count": transient_errors,
+                    "hint": "network timeout/temporary error during QR polling, retrying",
+                    "last_error": sdata,
+                }, ensure_ascii=False, indent=2))
+            time.sleep(args.poll_interval)
+            continue
         status = str(sdata.get("status") or "wait") if isinstance(sdata, dict) else "unknown"
 
         if status == "confirmed":
