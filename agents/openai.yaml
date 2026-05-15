@@ -1,0 +1,4 @@
+interface:
+  display_name: "ClawBot Weixin Dispatch"
+  short_description: "Hermes-free Weixin send via ClawBot API"
+  default_prompt: "Use $clawchatbot-weixin-dispatch to login via QR, verify token/target, and send finalized text messages through ClawBot/iLink API with environment-variable configuration for portable deployments."
